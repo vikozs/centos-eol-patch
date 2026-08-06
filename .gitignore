@@ -1,0 +1,6 @@
+# Runtime output — never commit host evidence
+os-patch-evidence/
+migrate-plan-*.md
+plans/
+*.tar.gz
+*.log
