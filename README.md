@@ -11,13 +11,15 @@ When CentOS reaches End-of-Life, the mirrors behind `mirrorlist.centos.org` are 
 
 Auto-detected from `/etc/os-release` and `/etc/centos-release`:
 
-| OS | Package mgr | Vault layout |
-|---|---|---|
-| CentOS Linux 7.x | `yum` | `os` / `updates` / `extras` |
-| CentOS Linux 8.x | `dnf` | `BaseOS` / `AppStream` / `extras` / `PowerTools` |
-| CentOS Stream 8 | `dnf` | `8-stream` tree |
+| OS | Package mgr | Vault target | Rolls forward to |
+|---|---|---|---|
+| CentOS Linux 7.x | `yum` | `os` / `updates` / `extras` | **7.9.2009** (final) |
+| CentOS Linux 8.x | `dnf` | `BaseOS` / `AppStream` / `extras` / `PowerTools` | **8.5.2111** (final) |
+| CentOS Stream 8 | `dnf` | `8-stream` tree | 8-stream |
 
 Anything else (Stream 9/10 are still supported; Rocky/Alma ship vendor repos) is refused with a clear message.
+
+**Patching rolls the host forward to the final point release.** A box on, say, 7.2.1511 is repointed to `7.9.2009` — that *is* the supported "install all updates" path (CentOS 7 point releases are cumulative), and it's required for current EPEL packages to resolve their dependencies. The tool warns when a host is behind and will be rolled forward.
 
 ## Commands
 
@@ -25,7 +27,7 @@ Anything else (Stream 9/10 are still supported; Rocky/Alma ship vendor repos) is
 |---|---|---|
 | `diagnose` | OS/version, repo health, pending updates, web listeners | No — safe for an SSH loop |
 | `migrate-plan` | Per-host migration-assessment report (`/root/migrate-plan-<host>.md`) | No — read-only |
-| `patch [--yes]` | Snapshot gate → repoint to vault → update → validate → interactive reboot prompt | Yes |
+| `patch [--yes] [--with-epel]` | Snapshot gate → repoint to vault → update → validate → interactive reboot prompt. Default is **OS repos only**; `--with-epel` also updates EPEL | Yes |
 | `cleanup-kernels` | Remove old kernels (keep 2), with a dry-run preview | Yes (prompted) |
 | `verify [URL]` | Post-reboot checks + optional functional test of a portal URL | No |
 | `bundle` | `tar.gz` the evidence directory for attaching to the ticket | No |
@@ -68,7 +70,7 @@ Ansible is deliberately **not** used: the snapshot gate and reboot are per-host 
 
 - **Snapshot gate.** `patch` refuses to proceed until you confirm a VMware/vCenter snapshot exists. (The script cannot take a snapshot from inside the guest — do it from vCenter first.)
 - **Idempotent.** Re-running is safe. The vault repo is rewritten cleanly each run, and stock `CentOS-*.repo` files are moved aside *only* if they point at the dead mirrors (custom repos are untouched). The `centos-release` update tends to restore `CentOS-Base.repo`; the tool moves it aside again after the transaction.
-- **Third-party repos excluded from the update.** The transaction runs with `--disablerepo='*' --enablerepo=<OS repos>,epel`, so vendor repos (Nagios, Netdata, Symantec, …) can't cause GPG-key surprises mid-update. EPEL uses `skip_if_unavailable=true` so a temporarily unreachable mirror can't block OS patching.
+- **Update scope is OS-only by default.** The transaction runs with `--disablerepo='*' --enablerepo=<OS repos>`, so third-party repos (Nagios, Netdata, Symantec, …) — and EPEL — cannot cause GPG-key surprises or dependency breakage mid-update. On a very old box, a rolling EPEL can pull packages that need a newer base than the host has *yet* rolled to; keeping EPEL out avoids that. Add `--with-epel` to include EPEL (it then uses `skip_if_unavailable=true`); the clean approach on an old host is OS-only first, reboot, then EPEL.
 - **Version auto-detection.** The vault path is built from the host's actual point release; nothing is hard-coded.
 - **Evidence.** Every run writes a timestamped bundle under `/root/os-patch-evidence/` (before/after package lists, `check-update` with exit code, key component versions, listening-port diffs, Apache config diff, update log, `SUMMARY.txt`).
 

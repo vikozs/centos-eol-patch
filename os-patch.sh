@@ -7,15 +7,20 @@
 # per-host migration-assessment report. Idempotent and production-safe.
 #
 # Supported (auto-detected):
-#   * CentOS Linux 7.x   (yum,  base/updates/extras)
-#   * CentOS Linux 8.x   (dnf,  BaseOS/AppStream/extras/PowerTools)
+#   * CentOS Linux 7.x   (yum,  base/updates/extras)     -> rolls forward to 7.9.2009
+#   * CentOS Linux 8.x   (dnf,  BaseOS/AppStream/...)     -> rolls forward to 8.5.2111
 #   * CentOS Stream 8    (dnf,  vault 8-stream)
 # Refuses anything else (Stream 9/10 are still supported; Rocky/Alma have vendor repos).
+#
+# NOTE: patching = rolling to the FINAL point release (e.g. 7.2 -> 7.9.2009). That is
+# the supported "install all updates" path and is required for EPEL deps to resolve.
+# EPEL is opt-in (--with-epel) so a rolling EPEL cannot block OS patching on old boxes.
 #
 # Commands:
 #   ./os-patch.sh diagnose                 # read-only overview (safe for an SSH loop)
 #   ./os-patch.sh migrate-plan             # read-only migration-assessment report
-#   ./os-patch.sh patch [--yes]            # prep + update + interactive reboot prompt
+#   ./os-patch.sh patch [--yes] [--with-epel]  # prep + update + interactive reboot prompt
+#                                          #   default: OS repos only (EPEL is opt-in)
 #   ./os-patch.sh cleanup-kernels          # remove old kernels (keep 2), with preview
 #   ./os-patch.sh verify [https://portal]  # post-reboot validation (+ optional functional test)
 #   ./os-patch.sh bundle                   # tar.gz the evidence directory for the ticket
@@ -66,19 +71,19 @@ detect_os(){
     7)
       [[ "$is_stream" == 1 ]] && die "CentOS Stream 7 is unusual/unsupported here."
       EL=7; PKG=yum; GPGKEY="file:///etc/pki/rpm-gpg/RPM-GPG-KEY-CentOS-7"
-      POINT="$(sed -n 's/^CentOS Linux release \([0-9][0-9.]*\).*/\1/p' "$rel")"
-      [[ -n "$POINT" ]] || die "Cannot parse point release from $rel."
+      CURRENT="$(sed -n 's/^CentOS Linux release \([0-9][0-9.]*\).*/\1/p' "$rel")"
+      POINT="7.9.2009"                       # roll forward to the FINAL CentOS 7 release
       VAULT="https://vault.centos.org/${POINT}"
       VAULT_CHECK_URL="${VAULT}/os/x86_64/repodata/repomd.xml"
       ENABLE_OS="base,updates,extras"
       ;;
     8)
       EL=8; PKG=dnf; GPGKEY="file:///etc/pki/rpm-gpg/RPM-GPG-KEY-centosofficial"
+      CURRENT="$(sed -n 's/^CentOS \(Linux\|Stream\) release \([0-9][0-9.]*\).*/\2/p' "$rel")"
       if [[ "$is_stream" == 1 ]]; then
         POINT="8-stream"; VAULT="https://vault.centos.org/8-stream"
       else
-        POINT="$(sed -n 's/^CentOS Linux release \([0-9][0-9.]*\).*/\1/p' "$rel")"
-        [[ -n "$POINT" ]] || die "Cannot parse point release from $rel."
+        POINT="8.5.2111"                      # roll forward to the FINAL CentOS 8 release
         VAULT="https://vault.centos.org/${POINT}"
       fi
       VAULT_CHECK_URL="${VAULT}/BaseOS/x86_64/os/repodata/repomd.xml"
@@ -173,8 +178,10 @@ disable_dead_stock_repos(){
 
 # ENABLE_ALL = OS repos (+ epel if present on this host)
 build_enable_list(){
-  ENABLE_ALL="$ENABLE_OS"
-  grep -rqiE '^\[epel\]' /etc/yum.repos.d/*.repo 2>/dev/null && ENABLE_ALL="${ENABLE_ALL},epel"
+  ENABLE_ALL="$ENABLE_OS"   # OS repos only by default
+  if [[ "${WITH_EPEL:-0}" == 1 ]] && grep -rqiE '^\[epel\]' /etc/yum.repos.d/*.repo 2>/dev/null; then
+    ENABLE_ALL="${ENABLE_ALL},epel"
+  fi
 }
 
 # ---- evidence -------------------------------------------------------------
@@ -236,10 +243,19 @@ cmd_diagnose(){
 }
 
 cmd_patch(){
-  local auto_yes=0; [[ "${1:-}" == "--yes" ]] && auto_yes=1
+  local auto_yes=0; WITH_EPEL=0
+  for a in "$@"; do
+    case "$a" in
+      --yes)       auto_yes=1 ;;
+      --with-epel) WITH_EPEL=1 ;;
+    esac
+  done
   need_root; detect_os; new_evid
 
   echo; warn "Host: $(hostname -f)  |  OS: ${PRETTY_NAME} (EL${EL})"
+  if [[ -n "${CURRENT:-}" && "$CURRENT" != "$POINT" ]]; then
+    warn "Host is on ${CURRENT}; it will be rolled forward to ${POINT} (final CentOS ${EL})."
+  fi
   confirm "Has a VMware/vCenter snapshot of this server been taken?" \
     || die "Aborted. Take a snapshot first, then re-run."
 
@@ -254,8 +270,8 @@ cmd_patch(){
   info "== PHASE 2: capture BEFORE state =="
   capture_state before; ok "Captured."
 
-  info "== PHASE 3: update (OS + EPEL; third-party repos excluded) =="
-  build_enable_list; info "Enabled repos: ${ENABLE_ALL}"
+  build_enable_list
+  info "== PHASE 3: update (enabled repos: ${ENABLE_ALL}) =="
   set +e
   if [[ "$auto_yes" -eq 1 ]]; then
     $PKG --disablerepo='*' --enablerepo="$ENABLE_ALL" --setopt=epel.skip_if_unavailable=true -y update 2>&1 | tee "${EVID}/pkg-update.log"
@@ -458,7 +474,7 @@ main(){
   case "$cmd" in
     diagnose)        cmd_diagnose ;;
     migrate-plan)    cmd_migrate_plan ;;
-    patch)           cmd_patch "${1:-}" ;;
+    patch)           cmd_patch "$@" ;;
     cleanup-kernels) cmd_cleanup_kernels ;;
     verify)          cmd_verify "${1:-}" ;;
     bundle)          cmd_bundle ;;
