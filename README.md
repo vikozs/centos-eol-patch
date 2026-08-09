@@ -29,7 +29,7 @@ Anything else (Stream 9/10 are still supported; Rocky/Alma ship vendor repos) is
 | `migrate-plan` | Per-host migration-assessment report (`/root/migrate-plan-<host>.md`) | No — read-only |
 | `patch [--yes] [--with-epel]` | Snapshot gate → repoint to vault → update → validate → interactive reboot prompt. Default is **OS repos only**; `--with-epel` also updates EPEL | Yes |
 | `cleanup-kernels` | Remove old kernels (keep 2), with a dry-run preview | Yes (prompted) |
-| `verify [URL]` | Post-reboot checks + optional functional test of a portal URL | No |
+| `verify [URL] [--reset-failed]` | Post-reboot checks + optional functional test. Flags failed units, splitting **new since patch** from **pre-existing**; `--reset-failed` clears one-off failures of *disabled* units | No (unless `--reset-failed`) |
 | `bundle` | `tar.gz` the evidence directory for attaching to the ticket | No |
 
 ## Quick start (single host)

@@ -1,5 +1,15 @@
 # Changelog
 
+## v1.2
+- **Failed-unit baseline.** `patch` now records `systemctl --failed` before updating.
+  `verify` diffs against it and separates units that are **new since the patch/reboot**
+  from ones that were **already failing beforehand** — so a pre-existing failure isn't
+  mistaken for patch damage.
+- **`verify --reset-failed`.** Clears the one-off failed state of *disabled* units
+  (e.g. an `sssd.service` that a package scriptlet started once during the update on a
+  host where it was installed-but-never-configured). Enabled units that failed are
+  reported as real problems and never auto-cleared.
+
 ## v1.1
 - **Roll forward to the final point release.** EL7 hosts now target `7.9.2009`
   and EL8 hosts `8.5.2111`, regardless of the currently-installed point release.

@@ -22,7 +22,8 @@
 #   ./os-patch.sh patch [--yes] [--with-epel]  # prep + update + interactive reboot prompt
 #                                          #   default: OS repos only (EPEL is opt-in)
 #   ./os-patch.sh cleanup-kernels          # remove old kernels (keep 2), with preview
-#   ./os-patch.sh verify [https://portal]  # post-reboot validation (+ optional functional test)
+#   ./os-patch.sh verify [URL] [--reset-failed]  # post-reboot validation (+ optional portal test)
+#                                            #   --reset-failed clears one-off failures of DISABLED units
 #   ./os-patch.sh bundle                   # tar.gz the evidence directory for the ticket
 #
 # Recommended fleet workflow:
@@ -193,6 +194,7 @@ capture_state(){ # $1 = before|after
   uname -r > "${EVID}/uname-${tag}.txt"
   rpm -qa | sort > "${EVID}/rpm-${tag}.txt"
   ss -tlnp > "${EVID}/ports-${tag}.txt" 2>/dev/null || true
+  systemctl list-units --state=failed --no-legend --plain 2>/dev/null | awk '{print $1}' | sort -u > "${EVID}/failed-${tag}.txt" || true
   set +e
   $PKG --disablerepo='*' --enablerepo="$ENABLE_OS" check-update > "${EVID}/check-update-${tag}.txt" 2>&1
   echo "EXIT_CODE:$?" >> "${EVID}/check-update-${tag}.txt"
@@ -317,12 +319,56 @@ cmd_patch(){
 }
 
 cmd_verify(){
+  local do_reset=0; local portal=""
+  for a in "$@"; do
+    case "$a" in
+      --reset-failed) do_reset=1 ;;
+      http*://*)      portal="$a" ;;
+    esac
+  done
   need_root; detect_os; latest_evid
-  local portal="${1:-}"
   echo "==================== POST-REBOOT VERIFY: $(hostname -f) ===================="
   echo "Kernel:         $(uname -r)"
   echo "System state:   $(systemctl is-system-running 2>/dev/null || true)"
-  echo "Failed units:";  systemctl --failed --no-pager | sed 's/^/  /'
+
+  # failed units: distinguish pre-existing (already failing before patch) from NEW
+  local current baseline newf
+  current="$(systemctl list-units --state=failed --no-legend --plain 2>/dev/null | awk '{print $1}' | sort -u)"
+  baseline="$(sort -u "${EVID}/failed-before.txt" 2>/dev/null || true)"
+  newf="$(comm -13 <(echo "$baseline") <(echo "$current") 2>/dev/null | grep -v '^$' || true)"
+
+  if [[ -z "$current" ]]; then
+    ok "No failed units."
+  else
+    echo "Failed units:"
+    echo "$current" | sed 's/^/  /'
+    if [[ -n "$baseline" ]]; then
+      local pre; pre="$(comm -12 <(echo "$baseline") <(echo "$current") 2>/dev/null | grep -v '^$' || true)"
+      [[ -n "$pre"  ]] && warn "  Pre-existing (already failed before patch): $(echo "$pre"  | paste -sd' ' -)"
+      [[ -n "$newf" ]] && warn "  NEW since patch/reboot:                    $(echo "$newf" | paste -sd' ' -)"
+    else
+      warn "  (no pre-patch baseline captured; cannot tell new from pre-existing)"
+    fi
+    # offer to clear failed units that are DISABLED (won't start on next boot anyway)
+    local u st
+    for u in $current; do
+      st="$(systemctl is-enabled "$u" 2>/dev/null || true)"
+      if [[ "$st" == "disabled" || "$st" == "static" ]]; then
+        if [[ "$do_reset" == 1 ]]; then
+          if confirm "  Reset failed state of DISABLED unit '${u}'?"; then
+            systemctl reset-failed "$u" && ok "  reset-failed ${u}"
+          fi
+        else
+          info "  '${u}' is ${st}; clear its one-off failure with:  systemctl reset-failed ${u}   (or re-run: $0 verify --reset-failed)"
+        fi
+      else
+        warn "  '${u}' is ${st} — a real service failure, investigate (not auto-clearable)."
+      fi
+    done
+    # re-evaluate system state if we reset anything
+    [[ "$do_reset" == 1 ]] && echo "System state:   $(systemctl is-system-running 2>/dev/null || true) (after reset)"
+  fi
+
   echo -n "Web services:  "; systemctl is-active httpd php-fpm nginx 2>/dev/null | paste -sd' ' - || true; echo
   ss -tlnp 2>/dev/null | grep -E ':(80|443)\b' > "${EVID}/ports-after-reboot.txt" || true
   if [[ -f "${EVID}/ports-before-reboot.txt" ]]; then
@@ -476,7 +522,7 @@ main(){
     migrate-plan)    cmd_migrate_plan ;;
     patch)           cmd_patch "$@" ;;
     cleanup-kernels) cmd_cleanup_kernels ;;
-    verify)          cmd_verify "${1:-}" ;;
+    verify)          cmd_verify "$@" ;;
     bundle)          cmd_bundle ;;
     *) sed -n '2,52p' "$0"; exit 1 ;;
   esac
