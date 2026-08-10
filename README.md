@@ -88,6 +88,10 @@ check-update-after.txt  ->  EXIT_CODE:0
 
 `bash`, `curl`, and the host's native `yum`/`dnf`. Internet (or proxy) access to `vault.centos.org` over HTTPS.
 
+## Related
+
+For EOL **Debian / Ubuntu** hosts, see the sibling repo **debian-eol-patch** — same model and commands, adapted for APT and for hosts still on sysvinit.
+
 ## License
 
 MIT — see [`LICENSE`](LICENSE).
