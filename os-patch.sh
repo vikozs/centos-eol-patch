@@ -19,8 +19,9 @@
 # Commands:
 #   ./os-patch.sh diagnose                 # read-only overview (safe for an SSH loop)
 #   ./os-patch.sh migrate-plan             # read-only migration-assessment report
-#   ./os-patch.sh patch [--yes] [--with-epel]  # prep + update + interactive reboot prompt
+#   ./os-patch.sh patch [--yes] [--with-epel] [--force]  # prep + update + interactive reboot prompt
 #                                          #   default: OS repos only (EPEL is opt-in)
+#                                          #   --force: proceed even if preflight flags a rebuild candidate
 #   ./os-patch.sh cleanup-kernels          # remove old kernels (keep 2), with preview
 #   ./os-patch.sh verify [URL] [--reset-failed]  # post-reboot validation (+ optional portal test)
 #                                            #   --reset-failed clears one-off failures of DISABLED units
@@ -241,15 +242,19 @@ cmd_diagnose(){
   echo -n "Vault reachable: "; curl -sfL -o /dev/null "$VAULT_CHECK_URL" && echo "YES" || echo "NO (needs repoint/access)"
   echo "Repos reporting errors:"; $PKG repolist 2>&1 | grep -iE 'error|Could not|404|403|failed' | sed 's/^/  /' | head -10 || echo "  (none obvious)"
   echo "Web-facing listeners:"; ss -tlnp 2>/dev/null | grep -E ':(80|443)\b' | grep -oE '"[a-z_-]+"' | sort -u | sed 's/^/  /' || echo "  (none on 80/443)"
+  preflight_risk
+  if [[ ${#RISK[@]} -eq 0 ]]; then echo "Risk: none elevated"
+  else echo "Risk signals:"; printf '  - %s\n' "${RISK[@]}"; [[ ${#RISK[@]} -ge 2 ]] && echo "  => REBUILD candidate (patch would require --force)"; fi
   echo "==============================================================="
 }
 
 cmd_patch(){
-  local auto_yes=0; WITH_EPEL=0
+  local auto_yes=0; WITH_EPEL=0; FORCE=0
   for a in "$@"; do
     case "$a" in
       --yes)       auto_yes=1 ;;
       --with-epel) WITH_EPEL=1 ;;
+      --force)     FORCE=1 ;;
     esac
   done
   need_root; detect_os; new_evid
@@ -258,6 +263,7 @@ cmd_patch(){
   if [[ -n "${CURRENT:-}" && "$CURRENT" != "$POINT" ]]; then
     warn "Host is on ${CURRENT}; it will be rolled forward to ${POINT} (final CentOS ${EL})."
   fi
+  preflight_risk; preflight_gate
   confirm "Has a VMware/vCenter snapshot of this server been taken?" \
     || die "Aborted. Take a snapshot first, then re-run."
 
@@ -513,6 +519,46 @@ cmd_migrate_plan(){
 }
 
 cmd_bundle(){ need_root; latest_evid; local o="${EVID}.tar.gz"; tar -czf "$o" -C "$(dirname "$EVID")" "$(basename "$EVID")"; ok "Bundled: ${o}"; echo "$o"; }
+
+# ---- preflight risk assessment -------------------------------------------
+declare -a RISK
+preflight_risk(){
+  RISK=()
+  local a; a="$(uname -m)"
+  case "$a" in i386|i586|i686) RISK+=("32-bit CentOS (${a}); modern EL is x86_64-only — rebuild differs") ;; esac
+  local run newest
+  run="$(uname -r)"
+  newest="$(ls -1 /boot/vmlinuz-*.x86_64 /boot/vmlinuz-* 2>/dev/null | sed 's#.*/vmlinuz-##' | sort -V | tail -1)"
+  [[ -n "$newest" && "$newest" != "$run" ]] && RISK+=("running kernel ${run} is not the newest installed (${newest}) — a prior update was never rebooted")
+  [[ -n "${CURRENT:-}" && "$CURRENT" != "$POINT" ]] && RISK+=("userland is ${CURRENT}, will roll forward to ${POINT} — large jump")
+  if rpm -qa 2>/dev/null | grep -qiE '^(xorg-x11-server-Xorg|gdm|gnome-shell|libreoffice-core|plasma-workspace)'; then
+    RISK+=("desktop packages (Xorg / GNOME / KDE / LibreOffice) present on a server")
+  fi
+  # last full yum update very old (> ~2 years)
+  local lastupd
+  lastupd="$(rpm -qa --qf '%{INSTALLTIME}\n' 2>/dev/null | sort -n | tail -1)"
+  if [[ -n "$lastupd" ]]; then
+    local age=$(( ( $(date +%s) - lastupd ) / 86400 ))
+    [[ "$age" -gt 730 ]] && RISK+=("newest package is ${age} days old — system has been unpatched for years")
+  fi
+}
+preflight_gate(){ # honors FORCE
+  if [[ ${#RISK[@]} -eq 0 ]]; then ok "Preflight: no elevated-risk signals."; return 0; fi
+  warn "Preflight risk signals (${#RISK[@]}):"; printf '    - %s\n' "${RISK[@]}"
+  if [[ ${#RISK[@]} -ge 2 ]]; then
+    echo
+    warn "This host looks like a REBUILD candidate, not a patch target."
+    warn "Automated patching risks a half-updated/unbootable box; migrating to a fresh"
+    warn "supported build is the sounder path."
+    if [[ "${FORCE:-0}" == 1 ]]; then
+      warn "--force is set — proceeding anyway. You own the risk (ensure snapshot + console access)."
+    else
+      warn "To override and patch anyway, re-run with --force."
+      die "Stopped by preflight (high risk). Re-run with --force to override."
+    fi
+  fi
+  return 0
+}
 
 # ---- main -----------------------------------------------------------------
 main(){

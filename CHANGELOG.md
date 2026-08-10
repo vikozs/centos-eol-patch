@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.3
+- **Preflight risk assessment.** `patch` now scores the host (32-bit arch, running
+  kernel older than newest installed, userland far behind the final release, desktop
+  packages on a server, years since last update). Two or more signals mark it a REBUILD
+  candidate and stop with an explanation; re-run with `--force` to override. `diagnose`
+  shows the same assessment for fleet triage.
+
 ## v1.2
 - **Failed-unit baseline.** `patch` now records `systemctl --failed` before updating.
   `verify` diffs against it and separates units that are **new since the patch/reboot**
