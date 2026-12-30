@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.4
+- **Fix:** `patch` and `diagnose` stopped without a message on hosts with a package
+  installed in the last two years, which includes every second run, and on hosts
+  without a kernel in `/boot`.
+- The rescue kernel no longer counts as the newest installed kernel.
+- Added tests and CI.
+
 ## v1.3
 - **Preflight risk assessment.** `patch` now scores the host (32-bit arch, running
   kernel older than newest installed, userland far behind the final release, desktop

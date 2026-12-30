@@ -47,6 +47,7 @@ set -euo pipefail
 REPO_FILE="/etc/yum.repos.d/CentOS-vault-remediation.repo"
 EVID_ROOT="/root/os-patch-evidence"
 KEEP_KERNELS=2
+BOOT_DIR="/boot"
 
 # ---- output helpers -------------------------------------------------------
 c_blue="\033[1;34m"; c_grn="\033[1;32m"; c_red="\033[1;31m"; c_yel="\033[1;33m"; c_off="\033[0m"
@@ -528,7 +529,7 @@ preflight_risk(){
   case "$a" in i386|i586|i686) RISK+=("32-bit CentOS (${a}); modern EL is x86_64-only — rebuild differs") ;; esac
   local run newest
   run="$(uname -r)"
-  newest="$(ls -1 /boot/vmlinuz-*.x86_64 /boot/vmlinuz-* 2>/dev/null | sed 's#.*/vmlinuz-##' | sort -V | tail -1)"
+  newest="$(ls -1 "$BOOT_DIR"/vmlinuz-* 2>/dev/null | sed 's#.*/vmlinuz-##' | grep -v rescue | sort -V | tail -1 || true)"
   [[ -n "$newest" && "$newest" != "$run" ]] && RISK+=("running kernel ${run} is not the newest installed (${newest}) — a prior update was never rebooted")
   [[ -n "${CURRENT:-}" && "$CURRENT" != "$POINT" ]] && RISK+=("userland is ${CURRENT}, will roll forward to ${POINT} — large jump")
   if rpm -qa 2>/dev/null | grep -qiE '^(xorg-x11-server-Xorg|gdm|gnome-shell|libreoffice-core|plasma-workspace)'; then
@@ -536,11 +537,12 @@ preflight_risk(){
   fi
   # last full yum update very old (> ~2 years)
   local lastupd
-  lastupd="$(rpm -qa --qf '%{INSTALLTIME}\n' 2>/dev/null | sort -n | tail -1)"
+  lastupd="$(rpm -qa --qf '%{INSTALLTIME}\n' 2>/dev/null | sort -n | tail -1 || true)"
   if [[ -n "$lastupd" ]]; then
     local age=$(( ( $(date +%s) - lastupd ) / 86400 ))
     [[ "$age" -gt 730 ]] && RISK+=("newest package is ${age} days old — system has been unpatched for years")
   fi
+  return 0   # a false [[ ]] above must not end the script under set -e
 }
 preflight_gate(){ # honors FORCE
   if [[ ${#RISK[@]} -eq 0 ]]; then ok "Preflight: no elevated-risk signals."; return 0; fi
@@ -573,4 +575,5 @@ main(){
     *) sed -n '2,52p' "$0"; exit 1 ;;
   esac
 }
-main "$@"
+# Run only when executed, so the tests can source the functions.
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then main "$@"; fi
