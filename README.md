@@ -25,11 +25,11 @@ Anything else (Stream 9/10 are still supported; Rocky/Alma ship vendor repos) is
 
 | Command | Effect | Changes the system? |
 |---|---|---|
-| `diagnose` | OS/version, repo health, pending updates, web listeners | No — safe for an SSH loop |
+| `diagnose` | OS/version, repo health, pending updates, web listeners | No, apart from the package manager cache |
 | `migrate-plan` | Per-host migration-assessment report (`/root/migrate-plan-<host>.md`) | No — read-only |
-| `patch [--yes] [--with-epel]` | Snapshot gate → repoint to vault → update → validate → interactive reboot prompt. Default is **OS repos only**; `--with-epel` also updates EPEL | Yes |
+| `patch [--yes] [--with-epel] [--force]` | Snapshot gate → repoint to vault → update → validate → interactive reboot prompt. Default is **OS repos only**; `--with-epel` also updates EPEL | Yes |
 | `cleanup-kernels` | Remove old kernels (keep 2), with a dry-run preview | Yes (prompted) |
-| `verify [URL] [--reset-failed]` | Post-reboot checks + optional functional test. Flags failed units, splitting **new since patch** from **pre-existing**; `--reset-failed` clears one-off failures of *disabled* units | No (unless `--reset-failed`) |
+| `verify [URL] [--insecure] [--reset-failed]` | Post-reboot checks + optional functional test, saved with the evidence. Exit 1 when something is wrong. Flags failed units, splitting **new since patch** from **pre-existing**; `--reset-failed` clears one-off failures of *disabled* units | No (unless `--reset-failed`) |
 | `bundle` | `tar.gz` the evidence directory for attaching to the ticket | No |
 
 ## Quick start (single host)
@@ -71,8 +71,9 @@ Ansible is deliberately **not** used: the snapshot gate and reboot are per-host 
 - **Snapshot gate.** `patch` refuses to proceed until you confirm a VMware/vCenter snapshot exists. (The script cannot take a snapshot from inside the guest — do it from vCenter first.)
 - **Idempotent.** Re-running is safe. The vault repo is rewritten cleanly each run, and stock `CentOS-*.repo` files are moved aside *only* if they point at the dead mirrors (custom repos are untouched). The `centos-release` update tends to restore `CentOS-Base.repo`; the tool moves it aside again after the transaction.
 - **Update scope is OS-only by default.** The transaction runs with `--disablerepo='*' --enablerepo=<OS repos>`, so third-party repos (Nagios, Netdata, Symantec, …) — and EPEL — cannot cause GPG-key surprises or dependency breakage mid-update. On a very old box, a rolling EPEL can pull packages that need a newer base than the host has *yet* rolled to; keeping EPEL out avoids that. Add `--with-epel` to include EPEL (it then uses `skip_if_unavailable=true`); the clean approach on an old host is OS-only first, reboot, then EPEL.
-- **Version auto-detection.** The vault path is built from the host's actual point release; nothing is hard-coded.
-- **Evidence.** Every run writes a timestamped bundle under `/root/os-patch-evidence/` (before/after package lists, `check-update` with exit code, key component versions, listening-port diffs, Apache config diff, update log, `SUMMARY.txt`).
+- **Version auto-detection.** The major version and Stream are detected on the host. The target is always the final release from the table above.
+- **Own repo ids.** The vault repositories are called `vault-base`, `vault-updates` and so on, so no other repo file can take their place in the final check.
+- **Evidence.** Every run writes a timestamped bundle under `/root/os-patch-evidence/` (before/after package lists, `check-update` with exit code, key component versions, listening ports, unresolved Apache host names, update log, `verify.txt`, `SUMMARY.txt`). Passwords in repo files are masked. The original files are in `/root/os-patch-backup/`.
 
 ## Evidence for the ticket
 
