@@ -1,5 +1,32 @@
 # Changelog
 
+## v1.5
+- **Fix:** the fleet commands from the README (`ssh host 'bash -s' < os-patch.sh diagnose`)
+  ended with "unbound variable" in v1.4.
+- **The vault repositories have their own ids** (`vault-base`, `vault-updates`, ...). Another
+  repo file with the id `base` can no longer stand in for the vault in the final check.
+- **A failed `check-update` is reported as unknown**, apart from pending updates. `patch`
+  also warns when `/etc/centos-release` is not the final release afterwards.
+- **Evidence holds no passwords from repo files.** Originals go to `/root/os-patch-backup/`,
+  the evidence gets a masked copy. `bundle` leaves out the originals that earlier versions
+  kept there. If the backup fails, nothing is changed.
+- **`verify` ends with exit 1 when something is wrong:** a new failed unit, a web port that
+  was open before the patch and is not now, a pending reboot, or a portal that does not
+  answer with HTTP 2xx or 3xx. The whole output is kept in `verify.txt`.
+- **The portal test checks the TLS certificate.** Use `--insecure` for an internal one.
+- `verify` compares web ports with the state before the patch, also after a manual reboot.
+  A host without failed units before the patch is a valid baseline.
+- `--reset-failed` offers disabled units only. A failed static unit is a real failure.
+- The newest kernel is found by RPM's rules: `1160.119.1.el7` is newer than `1160.el7`.
+- `migrate-plan` names the packages CentOS did not build, by vendor, RPMs installed by hand
+  included. It lists virtual hosts that are alone on their address, and no longer stops
+  without a host name or virtual hosts.
+- `diagnose` shows the number of pending updates. Reports show the running release next to
+  the final one, and Stream 8 is no longer called behind.
+- `cleanup-kernels` reports a failed query or removal as an error, not as "Skipped".
+- A repo file is moved aside only for an active line with a dead mirror, not for a comment.
+- Unknown options are errors. Output is parsed in the C locale.
+
 ## v1.4
 - **Fix:** `patch` and `diagnose` stopped without a message on hosts with a package
   installed in the last two years, which includes every second run, and on hosts
